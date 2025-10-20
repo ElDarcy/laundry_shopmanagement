@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Receipt - Thia & Nicole Laundry</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<style>
+  body { font-family: Arial, sans-serif; background: #fff; margin: 20px; }
+  .receipt { max-width: 520px; margin: auto; padding: 20px; border: 1px dashed #333; }
+  h2 { text-align: center; margin: 0 0 20px; }
+  .info { font-size: 14px; margin-bottom: 10px; }
+  .info strong { display: inline-block; width: 130px; }
+  .line { border-top: 1px dashed #aaa; margin: 14px 0; }
+  .total { font-size: 16px; font-weight: bold; text-align: right; margin-top: 12px; }
+  .timeline { font-size: 12px; margin-top: 12px; color: #555; }
+  .timeline div { margin-bottom: 4px; }
+  .btn { margin-top: 20px; padding: 8px 14px; background: #1766ff; color: #fff; border: none; border-radius: 6px; cursor: pointer; display:block; width:100%; }
+  .btn.alt { background: #eef2ff; color: #1766ff; }
+  .center { text-align:center; margin-top: 20px; font-size: 12px; color: #666; }
+</style>
+</head>
+<body>
+
+<div class="receipt">
+  <h2>🧾 Laundry Receipt</h2>
+  <div id="receipt-details"></div>
+  <div id="receipt-timeline"></div>
+  <button class="btn" onclick="window.print()"><i class="fas fa-print"></i> Print Receipt</button>
+  <button class="btn alt" onclick="location.href='admin.html'"><i class="fas fa-arrow-left"></i> Back to Admin</button>
+  <div class="center">Thia & Nicole Laundry • Thank you!</div>
+</div>
+
+<script>
+/* ---------- API CONFIG ---------- */
+const API_BASE = "https://yourdomain.com/api"; // 🔁 palitan ito ng iyong real PHP API URL
+
+/* ---------- API HELPERS (Session-Based) ---------- */
+async function apiCall(endpoint, options = {}) {
+  try {
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      credentials: 'include', // Include cookies for session management
+      headers: { 'Content-Type': 'application/json' },
+      ...options
+    });
+    if (res.ok) {
+      return await res.json();
+    } else if (res.status === 401) {
+      alert('Session expired. Please log in again.');
+      location.href = 'auth.html';
+      return null;
+    } else {
+      throw new Error(`API error: ${res.status}`);
+    }
+  } catch (e) {
+    console.error(`Error calling ${endpoint}:`, e);
+    alert('Error loading data. Please try again.');
+    return null;
+  }
+}
+
+/* ---------- API ENDPOINTS ---------- */
+async function getTransaction(transactionId) {
+  return await apiCall(`/transaction/${transactionId}`);
+}
+
+async function getMachines() {
+  return await apiCall('/machines.php') || [];
+}
+
+/* ---------- LOAD RECEIPT ---------- */
+(async () => {
+  // Read transactionId from URL
+  const urlParams = new URLSearchParams(window.location.search);
+  const transactionId = urlParams.get("transactionId");
+
+  if (!transactionId) {
+    document.getElementById("receipt-details").innerHTML = `<div style="color:red;">No transaction ID provided.</div>`;
+    return;
+  }
+
+  const transaction = await getTransaction(transactionId);
+  if (!transaction) {
+    document.getElementById("receipt-details").innerHTML = `<div style="color:red;">Transaction not found.</div>`;
+    return;
+  }
+
+  const machines = await getMachines();
+
+  const detailsBox = document.getElementById("receipt-details");
+  const timelineBox = document.getElementById("receipt-timeline");
+
+  let machineInfo = "N/A";
+  if (transaction.reservedMachines && transaction.reservedMachines.length > 0) {
+    machineInfo = transaction.reservedMachines.map(resId => {
+      const machine = machines.find(m => m.id === resId);
+      return machine ? machine.name : resId;
+    }).join(", ");
+  } else if (transaction.allocatedWasherIds && transaction.allocatedWasherIds.length > 0) {
+    const washerNames = transaction.allocatedWasherIds.map(resId => {
+      const machine = machines.find(m => m.id === resId);
+      return machine ? machine.name : resId;
+    }).join(', ');
+    machineInfo = `Washers: ${washerNames}`;
+  }
+  if (transaction.allocatedDryerIds && transaction.allocatedDryerIds.length > 0) {
+    const dryerNames = transaction.allocatedDryerIds.map(resId => {
+      const machine = machines.find(m => m.id === resId);
+      return machine ? machine.name : resId;
+    }).join(', ');
+    machineInfo += (machineInfo !== "N/A" ? '; ' : '') + `Dryers: ${dryerNames}`;
+  }
+  if (machineInfo === "N/A" && transaction.currentMachineIds && transaction.currentMachineIds.length > 0) {
+    machineInfo = transaction.currentMachineIds.map(resId => {
+      const machine = machines.find(m => m.id === resId);
+      return machine ? machine.name : resId;
+    }).join(", ");
+  }
+  if (machineInfo === "N/A" && transaction.currentMachineId) { // Fallback for single machine
+    const machine = machines.find(m => m.id === transaction.currentMachineId);
+    machineInfo = machine ? machine.name : transaction.currentMachineId;
+  }
+  if (machineInfo === "N/A" && transaction.status?.includes('Queued')) {
+    machineInfo = `Queued for ${transaction.queuedFor}`;
+  }
+
+  let createdAt = transaction.createdAt ? new Date(transaction.createdAt).toLocaleString() : "N/A";
+  const paymentStatus = transaction.paidWith ? 'Paid' : 'Unpaid';
+
+  let estimatedPickupDelivery = 'N/A';
+  if (transaction.pickup === 'pickup' && transaction.estimatedCompletion) {
+    const pickupDate = new Date(transaction.estimatedCompletion);
+    estimatedPickupDelivery = pickupDate.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  } else if (transaction.pickup === 'deliver' && transaction.estimatedCompletion) {
+    const deliveryDate = new Date(transaction.estimatedCompletion);
+    estimatedPickupDelivery = deliveryDate.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  } else if (transaction.status?.includes('Queued')) {
+    estimatedPickupDelivery = 'TBD (Queued)';
+  }
+
+  detailsBox.innerHTML = `
+    <div class="info"><strong>Transaction ID:</strong> ${transaction.id}</div>
+    <div class="info"><strong>Customer:</strong> ${transaction.customerName || 'Unknown'}</div>
+    <div class="info"><strong>Service:</strong> ${transaction.service}</div>
+    <div class="info"><strong>Machines:</strong> ${machineInfo}</div>
+    <div class="info"><strong>Status:</strong> ${transaction.status}</div>
+    <div class="info"><strong>Paid With:</strong> ${transaction.paidWith || "Unpaid"}</div>
+    <div class="info"><strong>Payment Status:</strong> ${paymentStatus}</div>
+    <div class="info"><strong>Date:</strong> ${createdAt}</div>
+    <div class="info"><strong>Est. Pickup/Delivery:</strong> ${estimatedPickupDelivery}</div>
+    <div class="line"></div>
+    <div class="total">Total: ₱${transaction.total}</div>
+  `;
+
+  // Timeline
+  if (transaction.timeline && transaction.timeline.length > 0) {
+    timelineBox.innerHTML = `
+      <div class="timeline"><strong>Transaction History:</strong>
+        ${transaction.timeline.map(t => `<div>${t.status} (${new Date(t.t).toLocaleString()})</div>`).join("")}
+      </div>
+    `;
+  }
+})();
+</script>
+
+</body>
+</html>
